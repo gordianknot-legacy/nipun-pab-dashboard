@@ -265,6 +265,13 @@ OUTSIDE_HEADS = ("102", "36", "37", "38", "106", "134", "77", "79", "48")
 # 5.2.1, which is genuine NIPUN content and must stay inside the block.
 OUTSIDE_SUBHEADS = ("5.2",)
 OUTSIDE_SUBHEAD_LABEL = "assessment"
+# A later document that takes money back out of a NIPUN block without naming
+# lines (Rajasthan's supplementary PAB of 19.03.2026 re-appropriated 762.75
+# lakh of FLN-FS savings to MMMER) is staged as one negative row labelled
+# "Later re-appropriation ...". It counts in the state-year total even though
+# the state has minutes, and it sits outside the minutes' printed FLN total,
+# which predates it. Decided 2026-12-07.
+LATER_ADJ_RE = r"^later re-appropriation"
 PMU_ROW_RE = r"\bpmu\b|formation of|^\s*\d?\s*-?\s*(?:district|state) level"
 # A "Sub Total (5.1.2 - Formation of PMU ...)" row (Manipur 2024-25) is a subtotal INSIDE the printed
 # "Total of NIPUN Bharat Mission", not a sign that PMU is totalled outside it; only a full PMU total
@@ -629,7 +636,9 @@ def load(mtime=None):
     budget["outside_block"] = _pre.isin(OUTSIDE_HEADS) | (
         _pre2.isin(OUTSIDE_SUBHEADS)
         & _lab.str.contains(OUTSIDE_SUBHEAD_LABEL, na=False)) | _lab.str.contains(
-        r"assessment at (?:the )?state level", regex=True, na=False)
+        r"assessment at (?:the )?state level", regex=True, na=False) | _lab.str.contains(
+        LATER_ADJ_RE, regex=True, na=False)
+    budget["is_later_adj"] = _lab.str.contains(LATER_ADJ_RE, regex=True, na=False)
     budget["is_pmu_row"] = _pre.eq("87") | _lab.str.contains(
         PMU_ROW_RE, regex=True, na=False)
     budget["quality"] = budget["status"].map(STATUS_LABEL).fillna(budget["status"])
@@ -690,7 +699,9 @@ _minutes_pairs = set(map(tuple,
     _ACT_ALL.loc[_ACT_ALL.doc_type == "minutes", ["state", "year"]].values))
 _is_primary = (_ACT_ALL.doc_type == "minutes") | (
     _ACT_ALL.doc_type.isin(_COMPANION)
-    & ~_ACT_ALL[["state", "year"]].apply(tuple, axis=1).isin(_minutes_pairs))
+    & ~_ACT_ALL[["state", "year"]].apply(tuple, axis=1).isin(_minutes_pairs)) | (
+    # a later re-appropriation counts alongside the minutes, not instead of them
+    _ACT_ALL.doc_type.isin(_COMPANION) & _ACT_ALL.is_later_adj)
 ACT_MIN = _ACT_ALL[_is_primary]
 # A document that carries 87.x codes, or prints its own PMU total, is telling
 # us PMU is totalled separately from the FLN figure the Log records. Without
@@ -1498,6 +1509,21 @@ with tab_nat:
                 "(including a Wayback Machine sweep for 2021-22), so they are "
                 "excluded rather than estimated. The all-years totals above are "
                 "therefore a floor, not a national total.")
+        if "Jharkhand" not in set(ACT_MIN[ACT_MIN.year == "2023-24"].state):
+            st.caption(
+                "Jharkhand 2023-24 has only a corrigendum on the ministry "
+                "portal, no minutes. A Rajya Sabha answer (unstarred question "
+                "1142, 29 July 2026) gives ₹119.39 Cr for it from the PRABANDH "
+                "portal, pre-primary included. That figure is not counted here, "
+                "because no PAB minutes print it.")
+        _adj = ACT_MIN[ACT_MIN.is_later_adj & ACT_MIN.a_valid]
+        for (_s, _y), _g in _adj.groupby(["state", "year"]):
+            st.caption(
+                f"{_s} {_y} is reduced by a later re-appropriation of "
+                f"₹{-_g.approved_financial_lakh.sum() / 100:,.2f} Cr. Its supplementary "
+                f"PAB moved that saving out of the FLN block to another head "
+                f"without naming the lines, so it is counted as one adjustment "
+                f"row with no head, outside the minutes' printed total.")
 
         top_cat = (A[A.year == latest].groupby("category")
                    .approved_financial_lakh.sum().sort_values(ascending=False))
@@ -1868,9 +1894,13 @@ with tab_exp:
 
             sub = BUDGET[(BUDGET.state == sel_state) & (BUDGET.year == sel_year)]
             doc_choices = sub.doc_label.unique().tolist()
+            # a document carrying a later re-appropriation is part of the
+            # state-year total, so it is shown by default beside the minutes
+            _adj_docs = set(sub.loc[sub.is_later_adj, "doc_label"])
             show_docs = st.multiselect("Documents", doc_choices,
                                        default=[d for d in doc_choices
-                                                if d.startswith("Minutes")] or doc_choices,
+                                                if d.startswith("Minutes")
+                                                or d in _adj_docs] or doc_choices,
                                        key="exp_docs")
             sub = sub[sub.doc_label.isin(show_docs)]
 
@@ -2496,6 +2526,8 @@ with tab_qual:
         _rec_src = ACT_MIN[(ACT_MIN.year == rec_yr) & ACT_MIN.a_valid]
         rec = []
         for src, g in _rec_src.groupby("source_file"):
+            if g.is_later_adj.all():
+                continue  # a later adjustment has no printed FLN total to meet
             pv = printed.get(src)
             keep = ~g.outside_block
             if src in PMU_OUTSIDE:
