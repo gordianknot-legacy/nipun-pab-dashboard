@@ -1485,9 +1485,10 @@ with tab_nat:
 
         # "Approved, all years" and "Approved vs proposed" sum across every
         # year in ACT_MIN, so a year with a large state-coverage gap quietly
-        # pulls both figures down without saying so. 2021-22 is missing 7
+        # pulls both figures down without saying so. 2021-22 is missing 6
         # states/UTs (no PAB minutes ever surfaced for them, confirmed by an
-        # independent Wayback sweep, not just an extraction gap) and 2023-24
+        # independent Wayback sweep, not just an extraction gap; Assam was the
+        # seventh until the user supplied its minutes on 8 Dec 2026) and 2023-24
         # is missing 1 (Jharkhand). Name them here rather than let the totals
         # imply full national coverage.
         all_states = set(ACT_MIN.state.unique())
